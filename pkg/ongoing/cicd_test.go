@@ -289,11 +289,13 @@ func TestProcessTree_Task_MarshalJSON(t *testing.T) {
 				GitHubStep:   "1. Build",
 				CICD:         testProcessCICD(6, "", ""),
 				CreationTime: created,
+				ExecTime:     created.Add(250 * time.Microsecond),
 				Ancestry:     []string{"bash", "make"},
 			},
 			want: `{"pid":7,"github_step":"1. Build",` +
 				`"cicd":{"pipeline":{"task_index":6}},` +
 				`"creation_time":"2026-11-27T10:02:14.31284512Z",` +
+				`"exec_time":"2026-11-27T10:02:14.31309512Z",` +
 				`"ancestry":["bash","make"]}`,
 		},
 		{
@@ -332,6 +334,7 @@ func TestProcessTree_Task_RoundTripAndClone(t *testing.T) {
 		CICD: testProcessCICD(3,
 			CICDTaskMatchContainerID, CICDMatchContainerByID),
 		CreationTime: time.Date(2026, 11, 27, 10, 2, 14, 312845120, time.UTC),
+		ExecTime:     time.Date(2026, 11, 27, 10, 2, 14, 313095120, time.UTC),
 		Container: &ProcessContainer{
 			Name:  "cache",
 			Image: ProcessContainerImage{Name: "redis:7"},
@@ -362,9 +365,35 @@ func TestProcessTree_Task_RoundTripAndClone(t *testing.T) {
 
 	assert.False(t, ProcessTree{CICD: testProcessCICD(0, "", "")}.IsZero())
 	assert.False(t, ProcessTree{CreationTime: want.CreationTime}.IsZero())
+	assert.False(t, ProcessTree{ExecTime: want.ExecTime}.IsZero())
 	assert.False(t, ProcessTree{Container: &ProcessContainer{Name: "c"}}.IsZero())
 
 	var none *ProcessCICD
 	assert.True(t, none.IsZero())
 	assert.Zero(t, none.Clone())
+}
+
+// The event process carries its exec time next to start and exit, and an
+// event from before the field existed still decodes.
+func TestProcess_ExecTime(t *testing.T) {
+	start := time.Date(2026, 11, 27, 10, 2, 14, 312845120, time.UTC)
+	want := Process{Pid: 7, Start: start, ExecTime: start.Add(250 * time.Microsecond)}
+
+	b, err := json.Marshal(want)
+	assert.NoError(t, err)
+	assert.Contains(t, string(b), `"exec_time":"2026-11-27T10:02:14.31309512Z"`)
+
+	var got Process
+	assert.NoError(t, json.Unmarshal(b, &got))
+	assert.Equal(t, want.ExecTime, got.ExecTime)
+
+	b, err = json.Marshal(Process{Pid: 7, Start: start})
+	assert.NoError(t, err)
+	assert.NotContains(t, string(b), `"exec_time"`)
+
+	var old Process
+	err = json.Unmarshal([]byte(`{"pid":7,"start":"2026-11-27T10:02:14Z"}`), &old)
+	assert.NoError(t, err)
+	assert.True(t, old.ExecTime.IsZero())
+	assert.False(t, Process{ExecTime: start}.IsZero())
 }
