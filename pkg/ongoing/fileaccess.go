@@ -105,5 +105,7 @@ func (g *OnGoingFileAccess) SetScenario(scenario ScenarioType) {
 		g.FileAccess.Base.Scenarios.HostOS = v
 	case ScenarioK8S:
 		g.FileAccess.Base.Scenarios.K8S = v
+	case CICD:
+		g.FileAccess.Base.Scenarios.CICD = v
 	}
 }

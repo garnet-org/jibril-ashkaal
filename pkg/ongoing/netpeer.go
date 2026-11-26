@@ -105,5 +105,7 @@ func (g *OnGoingNetworkPeer) SetScenario(scenario ScenarioType) {
 		g.NetworkPeer.Base.Scenarios.HostOS = v
 	case ScenarioK8S:
 		g.NetworkPeer.Base.Scenarios.K8S = v
+	case CICD:
+		g.NetworkPeer.Base.Scenarios.CICD = v
 	}
 }
