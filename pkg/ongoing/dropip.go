@@ -105,5 +105,7 @@ func (g *OnGoingDropIP) SetScenario(scenario ScenarioType) {
 		g.DropIP.Base.Scenarios.K8S = scenario.(ScenarioK8S)
 	case "hostos":
 		g.DropIP.Base.Scenarios.HostOS = scenario.(ScenarioHostOS)
+	case "cicd":
+		g.DropIP.Base.Scenarios.CICD = scenario.(CICD)
 	}
 }

@@ -116,5 +116,7 @@ func (g *OnGoingProfile) SetScenario(scenario ScenarioType) {
 		g.Profile.Base.Scenarios.HostOS = v
 	case ScenarioK8S:
 		g.Profile.Base.Scenarios.K8S = v
+	case CICD:
+		g.Profile.Base.Scenarios.CICD = v
 	}
 }

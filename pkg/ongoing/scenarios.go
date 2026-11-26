@@ -11,6 +11,7 @@ const (
 	ScenarioTypeGitHub ScenarioTypeName = "github"
 	ScenarioTypeHostOS ScenarioTypeName = "hostos"
 	ScenarioTypeK8S    ScenarioTypeName = "k8s"
+	ScenarioTypeCICD   ScenarioTypeName = "cicd"
 )
 
 func (s ScenarioTypeName) Num() int {
@@ -21,6 +22,8 @@ func (s ScenarioTypeName) Num() int {
 		return 2
 	case ScenarioTypeK8S:
 		return 3
+	case ScenarioTypeCICD:
+		return 4
 	}
 	return 0
 }
@@ -29,6 +32,7 @@ type Scenarios struct {
 	GitHub ScenarioGitHub `json:"github,omitzero" desc:"GitHub Actions workflow scenario metadata."`
 	HostOS ScenarioHostOS `json:"hostos,omitzero" desc:"Host operating system scenario metadata."`
 	K8S    ScenarioK8S    `json:"k8s,omitzero" desc:"Kubernetes pod and cluster scenario metadata."`
+	CICD   CICD           `json:"cicd,omitzero" desc:"CI/CD pipeline, run, job and tasks, shaped after the OpenTelemetry CI/CD conventions."`
 }
 
 func (s Scenarios) Clone() Scenarios {
@@ -36,13 +40,15 @@ func (s Scenarios) Clone() Scenarios {
 		GitHub: s.GitHub.Clone().(ScenarioGitHub),
 		HostOS: s.HostOS.Clone().(ScenarioHostOS),
 		K8S:    s.K8S.Clone().(ScenarioK8S),
+		CICD:   s.CICD.Clone().(CICD),
 	}
 }
 
 func (s Scenarios) IsZero() bool {
 	return s.GitHub.IsZero() &&
 		s.HostOS.IsZero() &&
-		s.K8S.IsZero()
+		s.K8S.IsZero() &&
+		s.CICD.IsZero()
 }
 
 func (s Scenarios) MarshalJSON() ([]byte, error) {
@@ -54,6 +60,7 @@ func (s Scenarios) MarshalJSON() ([]byte, error) {
 		GitHub *ScenarioGitHub `json:"github,omitempty"`
 		HostOS *ScenarioHostOS `json:"hostos,omitempty"`
 		K8S    *ScenarioK8S    `json:"k8s,omitempty"`
+		CICD   *CICD           `json:"cicd,omitempty"`
 	}{}
 
 	if !s.GitHub.IsZero() {
@@ -64,6 +71,9 @@ func (s Scenarios) MarshalJSON() ([]byte, error) {
 	}
 	if !s.K8S.IsZero() {
 		created.K8S = &s.K8S
+	}
+	if !s.CICD.IsZero() {
+		created.CICD = &s.CICD
 	}
 
 	return json.Marshal(created)
@@ -96,6 +106,13 @@ func (s Scenarios) MarshalJSONMap() (map[string]any, error) {
 			return nil, err
 		}
 		m["k8s"] = k8sMap
+	}
+	if !s.CICD.IsZero() {
+		cicdMap, err := s.CICD.MarshalJSONMap()
+		if err != nil {
+			return nil, err
+		}
+		m["cicd"] = cicdMap
 	}
 
 	return m, nil

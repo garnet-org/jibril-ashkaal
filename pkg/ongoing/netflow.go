@@ -105,5 +105,7 @@ func (g *OnGoingNetworkFlow) SetScenario(scenario ScenarioType) {
 		g.NetworkFlow.Base.Scenarios.HostOS = v
 	case ScenarioK8S:
 		g.NetworkFlow.Base.Scenarios.K8S = v
+	case CICD:
+		g.NetworkFlow.Base.Scenarios.CICD = v
 	}
 }

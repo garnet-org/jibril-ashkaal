@@ -105,5 +105,7 @@ func (g *OnGoingExecution) SetScenario(scenario ScenarioType) {
 		g.Execution.Base.Scenarios.HostOS = v
 	case ScenarioK8S:
 		g.Execution.Base.Scenarios.K8S = v
+	case CICD:
+		g.Execution.Base.Scenarios.CICD = v
 	}
 }
