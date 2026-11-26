@@ -1062,9 +1062,10 @@ func (d *DropIP) UnmarshalJSON(data []byte) error {
 // Process.
 
 type Process struct {
-	UUID       string     `json:"uuid" desc:"Unique ID of the process."`                           // Unique ID of the process.
-	Start      time.Time  `json:"start" desc:"The start time of the process."`                     // The start time of the process.
-	Exit       time.Time  `json:"exit" desc:"The exit time of the process."`                       // The exit time of the process.
+	UUID       string     `json:"uuid" desc:"Unique ID of the process."`       // Unique ID of the process.
+	Start      time.Time  `json:"start" desc:"The start time of the process."` // The start time of the process.
+	Exit       time.Time  `json:"exit" desc:"The exit time of the process."`   // The exit time of the process.
+	ExecTime   time.Time  `json:"exec_time,omitzero" desc:"The time the process last executed a program, the one in exe; absent when it has not since the agent started."`
 	Code       int        `json:"retcode" desc:"The return code of the process."`                  // The return code of the process.
 	UID        uint       `json:"uid" desc:"The user ID of the process."`                          // The user ID of the process.
 	Pid        int        `json:"pid" desc:"The process ID."`                                      // The process ID.
@@ -1102,6 +1103,7 @@ func (p Process) IsZero() bool {
 	return p.UUID == "" &&
 		p.Start.IsZero() &&
 		p.Exit.IsZero() &&
+		p.ExecTime.IsZero() &&
 		p.Code == 0 &&
 		p.UID == 0 &&
 		p.Pid == 0 &&
@@ -1139,6 +1141,7 @@ func (p Process) MarshalJSON() ([]byte, error) {
 		UUID           string      `json:"uuid"`
 		Start          time.Time   `json:"start"`
 		Exit           time.Time   `json:"exit"`
+		ExecTime       time.Time   `json:"exec_time,omitzero"`
 		Code           int         `json:"retcode"`
 		UID            uint        `json:"uid"`
 		Pid            int         `json:"pid"`
@@ -1169,6 +1172,7 @@ func (p Process) MarshalJSON() ([]byte, error) {
 		UUID:           p.UUID,
 		Start:          p.Start,
 		Exit:           p.Exit,
+		ExecTime:       p.ExecTime,
 		Code:           p.Code,
 		UID:            p.UID,
 		Pid:            p.Pid,
@@ -2621,25 +2625,107 @@ func (c *Container) UnmarshalJSON(data []byte) error {
 // Profiling event.
 //
 
+// ProcessContainer names the container a process tree runs in. The full
+// container description is only carried by events, in their background.
+
+type ProcessContainerImage struct {
+	Name string `json:"name,omitempty" otel:"container.image.name" desc:"Name of the image the container was built from."`
+}
+
+func (i ProcessContainerImage) IsZero() bool {
+	return i == ProcessContainerImage{}
+}
+
+type ProcessContainer struct {
+	ID    string                `json:"id,omitempty" otel:"container.id" desc:"Container ID, as the container runtime reports it."`
+	Name  string                `json:"name,omitempty" otel:"container.name" desc:"Container name."`
+	Image ProcessContainerImage `json:"image,omitzero" otel:"-" desc:"Image the container was built from."`
+}
+
+// The name and the image are chosen by whoever starts the container.
+
+func (pc ProcessContainer) MarshalJSON() ([]byte, error) {
+	type plain ProcessContainer
+	p := plain(pc)
+	p.ID = EscapeUntrusted(p.ID)
+	p.Name = EscapeUntrusted(p.Name)
+	p.Image.Name = EscapeUntrusted(p.Image.Name)
+	return json.Marshal(p)
+}
+
+func (pc *ProcessContainer) Clone() *ProcessContainer {
+	if pc == nil {
+		return nil
+	}
+	clone := *pc
+	return &clone
+}
+
+func (pc *ProcessContainer) IsZero() bool {
+	return pc == nil || *pc == ProcessContainer{}
+}
+
+// ProcessCICD ties a process tree to its CI/CD task, under the same path as
+// the cicd scenario: cicd.pipeline. The task itself is in the profile's
+// scenarios.cicd.pipeline.tasks list.
+
+type ProcessCICDPipeline struct {
+	TaskIndex            *uint32 `json:"task_index,omitempty" otel:"jibril.cicd.pipeline.task_index" desc:"Index of the process's task in the profile's scenarios.cicd.pipeline.tasks list."`
+	TaskMatch            string  `json:"task_match,omitempty" otel:"jibril.cicd.pipeline.task_match" desc:"How the task was inferred for a process that carried no task id: time or container_id; absent when the process carried the id."`
+	TaskMatchContainerBy string  `json:"task_match_container_by,omitempty" otel:"jibril.cicd.pipeline.task_match_container_by" desc:"With a container_id task_match, how that container was attributed to the task: id (one of its processes carried the task id) or time (it started within the task run's time window)."`
+}
+
+func (p ProcessCICDPipeline) IsZero() bool {
+	return p.TaskIndex == nil && p.TaskMatch == "" && p.TaskMatchContainerBy == ""
+}
+
+type ProcessCICD struct {
+	Pipeline ProcessCICDPipeline `json:"pipeline,omitzero" otel:"-" desc:"Reference to the process's task in the pipeline."`
+}
+
+func (pc *ProcessCICD) Clone() *ProcessCICD {
+	if pc == nil {
+		return nil
+	}
+	clone := *pc
+	if pc.Pipeline.TaskIndex != nil {
+		index := *pc.Pipeline.TaskIndex
+		clone.Pipeline.TaskIndex = &index
+	}
+	return &clone
+}
+
+func (pc *ProcessCICD) IsZero() bool {
+	return pc == nil || pc.Pipeline.IsZero()
+}
+
 // ProcessTree.
 
 type ProcessTree struct {
-	PID        uint32   `json:"pid,omitempty" desc:"Process ID."` // Process ID.
-	Process    string   `json:"process,omitempty" desc:"Process command line."`
-	Executable string   `json:"executable,omitempty" desc:"Process executable path."`
-	Arguments  string   `json:"arguments,omitempty" desc:"Process command-line arguments."`
-	GitHubStep string   `json:"github_step,omitempty" desc:"GitHub Actions workflow step name."`
-	Ancestry   []string `json:"ancestry,omitempty" desc:"Process ancestry chain."`
+	PID          uint32            `json:"pid,omitempty" desc:"Process ID."` // Process ID.
+	Process      string            `json:"process,omitempty" desc:"Process command line."`
+	Executable   string            `json:"executable,omitempty" desc:"Process executable path."`
+	Arguments    string            `json:"arguments,omitempty" desc:"Process command-line arguments."`
+	GitHubStep   string            `json:"github_step,omitempty" desc:"GitHub Actions workflow step name."`
+	CICD         *ProcessCICD      `json:"cicd,omitempty" otel:"-" desc:"CI/CD task of the process."`
+	CreationTime time.Time         `json:"creation_time,omitzero" otel:"process.creation.time" desc:"Time the process was created, by fork or clone; an exec does not change it."`
+	ExecTime     time.Time         `json:"exec_time,omitzero" desc:"Time the process last executed a program, the one in executable; absent when it has not since the agent started."`
+	Container    *ProcessContainer `json:"container,omitempty" otel:"-" desc:"Container the process runs in."`
+	Ancestry     []string          `json:"ancestry,omitempty" desc:"Process ancestry chain."`
 }
 
 func (pt ProcessTree) Clone() ProcessTree {
 	return ProcessTree{
-		PID:        pt.PID,
-		Process:    pt.Process,
-		Executable: pt.Executable,
-		Arguments:  pt.Arguments,
-		GitHubStep: pt.GitHubStep,
-		Ancestry:   append([]string(nil), pt.Ancestry...),
+		PID:          pt.PID,
+		Process:      pt.Process,
+		Executable:   pt.Executable,
+		Arguments:    pt.Arguments,
+		GitHubStep:   pt.GitHubStep,
+		CICD:         pt.CICD.Clone(),
+		CreationTime: pt.CreationTime,
+		ExecTime:     pt.ExecTime,
+		Container:    pt.Container.Clone(),
+		Ancestry:     append([]string(nil), pt.Ancestry...),
 	}
 }
 
@@ -2649,6 +2735,10 @@ func (pt ProcessTree) IsZero() bool {
 		pt.Executable == "" &&
 		pt.Arguments == "" &&
 		pt.GitHubStep == "" &&
+		pt.CICD.IsZero() &&
+		pt.CreationTime.IsZero() &&
+		pt.ExecTime.IsZero() &&
+		pt.Container.IsZero() &&
 		len(pt.Ancestry) == 0
 }
 
@@ -2658,23 +2748,36 @@ func (pt ProcessTree) MarshalJSON() ([]byte, error) {
 	}
 
 	created := struct {
-		PID        *uint32  `json:"pid,omitempty"`
-		Process    string   `json:"process,omitempty"`
-		Executable string   `json:"executable,omitempty"`
-		Arguments  string   `json:"arguments,omitempty"`
-		GitHubStep string   `json:"github_step,omitempty"`
-		Ancestry   []string `json:"ancestry,omitempty"`
+		PID          *uint32           `json:"pid,omitempty"`
+		Process      string            `json:"process,omitempty"`
+		Executable   string            `json:"executable,omitempty"`
+		Arguments    string            `json:"arguments,omitempty"`
+		GitHubStep   string            `json:"github_step,omitempty"`
+		CICD         *ProcessCICD      `json:"cicd,omitempty"`
+		CreationTime time.Time         `json:"creation_time,omitzero"`
+		ExecTime     time.Time         `json:"exec_time,omitzero"`
+		Container    *ProcessContainer `json:"container,omitempty"`
+		Ancestry     []string          `json:"ancestry,omitempty"`
 	}{
-		Process:    pt.Process,
-		Executable: pt.Executable,
-		Arguments:  pt.Arguments,
-		GitHubStep: pt.GitHubStep,
-		Ancestry:   pt.Ancestry,
+		Process:      pt.Process,
+		Executable:   pt.Executable,
+		Arguments:    pt.Arguments,
+		GitHubStep:   pt.GitHubStep,
+		CreationTime: pt.CreationTime,
+		ExecTime:     pt.ExecTime,
+		Ancestry:     pt.Ancestry,
 	}
 
 	if pt.PID != 0 {
 		pid := pt.PID
 		created.PID = &pid
+	}
+	// Empty ones are omitted, as nil ones.
+	if !pt.CICD.IsZero() {
+		created.CICD = pt.CICD
+	}
+	if !pt.Container.IsZero() {
+		created.Container = pt.Container
 	}
 
 	return json.Marshal(created)
