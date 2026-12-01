@@ -34,12 +34,12 @@ const (
 	CICDTaskMatchContainerID = "container_id"
 )
 
-// How the container of a container match was attributed to the task: one of
-// its processes carried the task ID, or it started within the task's run.
+// How a container of the profile was attributed to its task: one of its
+// processes carried the task ID, or it started within the task's run.
 
 const (
-	CICDMatchContainerByID   = "id"
-	CICDMatchContainerByTime = "time"
+	CICDContainerTaskMatchID   = "id"
+	CICDContainerTaskMatchTime = "time"
 )
 
 // CICDStepNumbers holds the positions of a task in the step list of its job,
