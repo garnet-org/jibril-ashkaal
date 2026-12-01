@@ -434,6 +434,15 @@ func TestProfile_Containers(t *testing.T) {
 	assert.Equal(t, uint32(5), *want.Containers[0].CICD.Pipeline.TaskIndex)
 	assert.Equal(t, "9b1e5a0c2d48", want.Containers[1].ID)
 
+	// The list comes with the scenarios, ahead of the network and detections.
+	b, err = json.Marshal(Profile{
+		Containers:        want.Containers,
+		ProfileDetections: []ProfileDetection{{ClassID: "x"}},
+	})
+	assert.NoError(t, err)
+	assert.True(t, strings.Index(string(b), `"containers"`) <
+		strings.Index(string(b), `"profile_detections"`))
+
 	// A profile without containers has no key.
 	b, err = json.Marshal(Profile{ProfileDetections: []ProfileDetection{{ClassID: "x"}}})
 	assert.NoError(t, err)

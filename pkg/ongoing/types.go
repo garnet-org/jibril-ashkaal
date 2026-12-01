@@ -3782,11 +3782,11 @@ func (d *ProfileDetection) UnmarshalJSON(data []byte) error {
 
 type Profile struct {
 	Base
+	Containers        []ProfileContainer `json:"containers,omitempty" otel:"-" desc:"Containers the profile's process trees ran in, referred to by container.id."`
 	Network           NetProfile         `json:"network,omitzero" desc:"Network traffic behavior profile."`
 	ProfileDetections []ProfileDetection `json:"profile_detections,omitempty" desc:"Detections grouped by assertion class."`
 	Telemetry         Telemetry          `json:"telemetry,omitzero" desc:"Aggregated telemetry summary for the profile."`
 	Assertions        []Assertion        `json:"assertions,omitempty" desc:"Security policy assertions evaluated for the profile."`
-	Containers        []ProfileContainer `json:"containers,omitempty" otel:"-" desc:"Containers the profile's process trees ran in, referred to by container.id."`
 }
 
 func (p Profile) Clone() Profile {
@@ -3841,11 +3841,11 @@ func (p Profile) MarshalJSON() ([]byte, error) {
 		Score             *Score             `json:"score,omitempty"`
 		Background        *Background        `json:"background,omitempty"`
 		Scenarios         *Scenarios         `json:"scenarios,omitempty"`
+		Containers        []ProfileContainer `json:"containers,omitempty"`
 		Network           *NetProfile        `json:"network,omitempty"`
 		Telemetry         *Telemetry         `json:"telemetry,omitempty"`
 		Assertions        []Assertion        `json:"assertions,omitempty"`
 		ProfileDetections []ProfileDetection `json:"profile_detections,omitempty"`
-		Containers        []ProfileContainer `json:"containers,omitempty"`
 	}{}
 
 	if !p.Base.IsZero() {
