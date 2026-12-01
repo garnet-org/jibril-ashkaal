@@ -2625,31 +2625,17 @@ func (c *Container) UnmarshalJSON(data []byte) error {
 // Profiling event.
 //
 
-// ProcessContainer names the container a process tree runs in. The full
-// container description is only carried by events, in their background.
-
-type ProcessContainerImage struct {
-	Name string `json:"name,omitempty" otel:"container.image.name" desc:"Name of the image the container was built from."`
-}
-
-func (i ProcessContainerImage) IsZero() bool {
-	return i == ProcessContainerImage{}
-}
+// ProcessContainer refers to the container a process tree runs in. The
+// container itself is in the profile's containers list.
 
 type ProcessContainer struct {
-	ID    string                `json:"id,omitempty" otel:"container.id" desc:"Container ID, as the container runtime reports it."`
-	Name  string                `json:"name,omitempty" otel:"container.name" desc:"Container name."`
-	Image ProcessContainerImage `json:"image,omitzero" otel:"-" desc:"Image the container was built from."`
+	ID string `json:"id,omitempty" otel:"container.id" desc:"First 12 characters of the ID of the container the process runs in: the entry of the profile's containers list whose id starts with them."`
 }
-
-// The name and the image are chosen by whoever starts the container.
 
 func (pc ProcessContainer) MarshalJSON() ([]byte, error) {
 	type plain ProcessContainer
 	p := plain(pc)
 	p.ID = EscapeUntrusted(p.ID)
-	p.Name = EscapeUntrusted(p.Name)
-	p.Image.Name = EscapeUntrusted(p.Image.Name)
 	return json.Marshal(p)
 }
 
@@ -2665,18 +2651,90 @@ func (pc *ProcessContainer) IsZero() bool {
 	return pc == nil || *pc == ProcessContainer{}
 }
 
+// ProfileContainer is a container the profile's process trees ran in. It is
+// described once, in the profile's containers list, with the CI/CD task that
+// started it.
+
+type ProfileContainerImage struct {
+	Name string `json:"name,omitempty" otel:"container.image.name" desc:"Name of the image the container was built from."`
+}
+
+func (i ProfileContainerImage) IsZero() bool {
+	return i == ProfileContainerImage{}
+}
+
+type ProfileContainerCICDPipeline struct {
+	TaskIndex *uint32 `json:"task_index,omitempty" otel:"jibril.container.cicd.pipeline.task_index" desc:"Index of the container's task in the profile's scenarios.cicd.pipeline.tasks list."`
+	TaskMatch string  `json:"task_match,omitempty" otel:"jibril.container.cicd.pipeline.task_match" desc:"How the container was attributed to the task: id (one of its processes carried the task id) or time (it started within the task run's time window)."`
+}
+
+func (p ProfileContainerCICDPipeline) IsZero() bool {
+	return p.TaskIndex == nil && p.TaskMatch == ""
+}
+
+type ProfileContainerCICD struct {
+	Pipeline ProfileContainerCICDPipeline `json:"pipeline,omitzero" otel:"-" desc:"Reference to the container's task in the pipeline."`
+}
+
+func (pc *ProfileContainerCICD) Clone() *ProfileContainerCICD {
+	if pc == nil {
+		return nil
+	}
+	clone := *pc
+	if pc.Pipeline.TaskIndex != nil {
+		index := *pc.Pipeline.TaskIndex
+		clone.Pipeline.TaskIndex = &index
+	}
+	return &clone
+}
+
+func (pc *ProfileContainerCICD) IsZero() bool {
+	return pc == nil || pc.Pipeline.IsZero()
+}
+
+type ProfileContainer struct {
+	ID    string                `json:"id,omitempty" otel:"container.id" desc:"Full container ID, as the container runtime reports it."`
+	Name  string                `json:"name,omitempty" otel:"container.name" desc:"Container name."`
+	Image ProfileContainerImage `json:"image,omitzero" otel:"-" desc:"Image the container was built from."`
+	CICD  *ProfileContainerCICD `json:"cicd,omitempty" otel:"-" desc:"CI/CD task that started the container."`
+}
+
+// The name and the image are chosen by whoever starts the container.
+
+func (pc ProfileContainer) MarshalJSON() ([]byte, error) {
+	type plain ProfileContainer
+	p := plain(pc)
+	p.ID = EscapeUntrusted(p.ID)
+	p.Name = EscapeUntrusted(p.Name)
+	p.Image.Name = EscapeUntrusted(p.Image.Name)
+	// An empty one is omitted, as a nil one.
+	if p.CICD.IsZero() {
+		p.CICD = nil
+	}
+	return json.Marshal(p)
+}
+
+func (pc ProfileContainer) Clone() ProfileContainer {
+	clone := pc
+	clone.CICD = pc.CICD.Clone()
+	return clone
+}
+
+func (pc ProfileContainer) IsZero() bool {
+	return pc.ID == "" && pc.Name == "" && pc.Image.IsZero() && pc.CICD.IsZero()
+}
+
 // ProcessCICD ties a process tree to its CI/CD task, under the same path as
 // the cicd scenario: cicd.pipeline. The task itself is in the profile's
 // scenarios.cicd.pipeline.tasks list.
 
 type ProcessCICDPipeline struct {
-	TaskIndex            *uint32 `json:"task_index,omitempty" otel:"jibril.cicd.pipeline.task_index" desc:"Index of the process's task in the profile's scenarios.cicd.pipeline.tasks list."`
-	TaskMatch            string  `json:"task_match,omitempty" otel:"jibril.cicd.pipeline.task_match" desc:"How the task was inferred for a process that carried no task id: time or container_id; absent when the process carried the id."`
-	TaskMatchContainerBy string  `json:"task_match_container_by,omitempty" otel:"jibril.cicd.pipeline.task_match_container_by" desc:"With a container_id task_match, how that container was attributed to the task: id (one of its processes carried the task id) or time (it started within the task run's time window)."`
+	TaskIndex *uint32 `json:"task_index,omitempty" otel:"jibril.cicd.pipeline.task_index" desc:"Index of the process's task in the profile's scenarios.cicd.pipeline.tasks list."`
+	TaskMatch string  `json:"task_match,omitempty" otel:"jibril.cicd.pipeline.task_match" desc:"How the task was inferred for a process that carried no task id: time, or container_id (the task of its container, see the profile's containers list); absent when the process carried the id."`
 }
 
 func (p ProcessCICDPipeline) IsZero() bool {
-	return p.TaskIndex == nil && p.TaskMatch == "" && p.TaskMatchContainerBy == ""
+	return p.TaskIndex == nil && p.TaskMatch == ""
 }
 
 type ProcessCICD struct {
@@ -3728,6 +3786,7 @@ type Profile struct {
 	ProfileDetections []ProfileDetection `json:"profile_detections,omitempty" desc:"Detections grouped by assertion class."`
 	Telemetry         Telemetry          `json:"telemetry,omitzero" desc:"Aggregated telemetry summary for the profile."`
 	Assertions        []Assertion        `json:"assertions,omitempty" desc:"Security policy assertions evaluated for the profile."`
+	Containers        []ProfileContainer `json:"containers,omitempty" otel:"-" desc:"Containers the profile's process trees ran in, referred to by container.id."`
 }
 
 func (p Profile) Clone() Profile {
@@ -3741,12 +3800,21 @@ func (p Profile) Clone() Profile {
 		detections[i] = d.Clone()
 	}
 
+	var containers []ProfileContainer
+	if p.Containers != nil {
+		containers = make([]ProfileContainer, len(p.Containers))
+		for i, c := range p.Containers {
+			containers[i] = c.Clone()
+		}
+	}
+
 	return Profile{
 		Base:              p.Base.Clone(),
 		Network:           p.Network.Clone(),
 		Telemetry:         p.Telemetry.Clone(),
 		Assertions:        assertions,
 		ProfileDetections: detections,
+		Containers:        containers,
 	}
 }
 
@@ -3755,7 +3823,8 @@ func (p Profile) IsZero() bool {
 		p.Network.IsZero() &&
 		p.Telemetry.IsZero() &&
 		len(p.Assertions) == 0 &&
-		len(p.ProfileDetections) == 0
+		len(p.ProfileDetections) == 0 &&
+		len(p.Containers) == 0
 }
 
 func (p Profile) MarshalJSON() ([]byte, error) {
@@ -3776,6 +3845,7 @@ func (p Profile) MarshalJSON() ([]byte, error) {
 		Telemetry         *Telemetry         `json:"telemetry,omitempty"`
 		Assertions        []Assertion        `json:"assertions,omitempty"`
 		ProfileDetections []ProfileDetection `json:"profile_detections,omitempty"`
+		Containers        []ProfileContainer `json:"containers,omitempty"`
 	}{}
 
 	if !p.Base.IsZero() {
@@ -3814,6 +3884,9 @@ func (p Profile) MarshalJSON() ([]byte, error) {
 	if len(p.ProfileDetections) > 0 {
 		created.ProfileDetections = p.ProfileDetections
 	}
+	if len(p.Containers) > 0 {
+		created.Containers = p.Containers
+	}
 
 	return json.Marshal(created)
 }
@@ -3831,6 +3904,7 @@ func (p *Profile) UnmarshalJSON(data []byte) error {
 		ProfileDetections []ProfileDetection `json:"profile_detections"`
 		Telemetry         Telemetry          `json:"telemetry"`
 		Assertions        []Assertion        `json:"assertions"`
+		Containers        []ProfileContainer `json:"containers"`
 	}
 
 	if err := json.Unmarshal(data, &decoded); err != nil {
@@ -3843,6 +3917,7 @@ func (p *Profile) UnmarshalJSON(data []byte) error {
 		Telemetry:         decoded.Telemetry,
 		Assertions:        decoded.Assertions,
 		ProfileDetections: decoded.ProfileDetections,
+		Containers:        decoded.Containers,
 	}
 	p.Timestamp = decoded.Timestamp.Time
 
