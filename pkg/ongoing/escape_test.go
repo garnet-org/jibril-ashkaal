@@ -91,17 +91,19 @@ func TestCICD_MarshalJSON_EscapesUntrusted(t *testing.T) {
 		`"worker":{"name":"runner\\n1"}}`, string(b))
 }
 
-func TestProcessContainer_MarshalJSON_EscapesUntrusted(t *testing.T) {
-	tree := ProcessTree{
-		PID: 7,
-		Container: &ProcessContainer{
-			ID:    "4f2a9c1d7e3b",
-			Name:  "cache\nevil",
-			Image: ProcessContainerImage{Name: "redis:7\x1b[0m"},
-		},
+func TestProfileContainer_MarshalJSON_EscapesUntrusted(t *testing.T) {
+	container := ProfileContainer{
+		ID:    "4f2a9c1d7e3b",
+		Name:  "cache\nevil",
+		Image: ProfileContainerImage{Name: "redis:7\x1b[0m"},
 	}
-	b, err := json.Marshal(tree)
+	b, err := json.Marshal(container)
 	assert.NoError(t, err)
-	assert.Equal(t, `{"pid":7,"container":{"id":"4f2a9c1d7e3b",`+
-		`"name":"cache\\nevil","image":{"name":"redis:7\\x1b[0m"}}}`, string(b))
+	assert.Equal(t, `{"id":"4f2a9c1d7e3b",`+
+		`"name":"cache\\nevil","image":{"name":"redis:7\\x1b[0m"}}`, string(b))
+
+	tree := ProcessTree{PID: 7, Container: &ProcessContainer{ID: "4f2a\n"}}
+	b, err = json.Marshal(tree)
+	assert.NoError(t, err)
+	assert.Equal(t, `{"pid":7,"container":{"id":"4f2a\\n"}}`, string(b))
 }

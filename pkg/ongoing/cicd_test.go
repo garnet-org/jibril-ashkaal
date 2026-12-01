@@ -57,10 +57,16 @@ func TestCICD_OTelTags(t *testing.T) {
 		CICD{}, CICDPipeline{}, CICDPipelineRun{}, CICDJob{}, CICDTask{},
 		CICDTaskRun{}, CICDStepNumbers{}, CICDWorker{}, CICDURL{}, CICDCode{},
 		CICDCodeFile{}, CICDCodeLine{}, ProcessContainer{},
-		ProcessContainerImage{}, ProcessCICD{}, ProcessCICDPipeline{},
+		ProcessCICD{}, ProcessCICDPipeline{}, ProfileContainer{},
+		ProfileContainerImage{}, ProfileContainerCICD{},
+		ProfileContainerCICDPipeline{},
 	}
-	// A preferred and a fallback source of one attribute.
-	shared := map[string]bool{"cicd.pipeline.task.name": true}
+	// A preferred and a fallback source of one attribute, and the container
+	// ID a process tree refers to its container by.
+	shared := map[string]bool{
+		"cicd.pipeline.task.name": true,
+		"container.id":            true,
+	}
 
 	seen := map[string]string{}
 	for _, v := range types {
@@ -247,11 +253,10 @@ func TestCICD_MarshalJSONMap(t *testing.T) {
 	assert.Equal[any](t, "github", cicd["provider"])
 }
 
-func testProcessCICD(index uint32, match, containerMatch string) *ProcessCICD {
+func testProcessCICD(index uint32, match string) *ProcessCICD {
 	return &ProcessCICD{Pipeline: ProcessCICDPipeline{
-		TaskIndex:            &index,
-		TaskMatch:            match,
-		TaskMatchContainerBy: containerMatch,
+		TaskIndex: &index,
+		TaskMatch: match,
 	}}
 }
 
@@ -279,7 +284,7 @@ func TestProcessTree_Task_MarshalJSON(t *testing.T) {
 		},
 		{
 			name: "first task is emitted",
-			tree: ProcessTree{PID: 7, CICD: testProcessCICD(0, "", "")},
+			tree: ProcessTree{PID: 7, CICD: testProcessCICD(0, "")},
 			want: `{"pid":7,"cicd":{"pipeline":{"task_index":0}}}`,
 		},
 		{
@@ -287,7 +292,7 @@ func TestProcessTree_Task_MarshalJSON(t *testing.T) {
 			tree: ProcessTree{
 				PID:          7,
 				GitHubStep:   "1. Build",
-				CICD:         testProcessCICD(6, "", ""),
+				CICD:         testProcessCICD(6, ""),
 				CreationTime: created,
 				ExecTime:     created.Add(250 * time.Microsecond),
 				Ancestry:     []string{"bash", "make"},
@@ -301,19 +306,13 @@ func TestProcessTree_Task_MarshalJSON(t *testing.T) {
 		{
 			name: "task matched by container",
 			tree: ProcessTree{
-				PID: 9,
-				CICD: testProcessCICD(6,
-					CICDTaskMatchContainerID, CICDMatchContainerByTime),
-				Container: &ProcessContainer{
-					ID:    "4f2a9c1d7e3b",
-					Name:  "cache",
-					Image: ProcessContainerImage{Name: "redis:7"},
-				},
+				PID:       9,
+				CICD:      testProcessCICD(6, CICDTaskMatchContainerID),
+				Container: &ProcessContainer{ID: "4f2a9c1d7e3b"},
 			},
 			want: `{"pid":9,"cicd":{"pipeline":{"task_index":6,` +
-				`"task_match":"container_id","task_match_container_by":"time"}},` +
-				`"container":{"id":"4f2a9c1d7e3b","name":"cache",` +
-				`"image":{"name":"redis:7"}}}`,
+				`"task_match":"container_id"}},` +
+				`"container":{"id":"4f2a9c1d7e3b"}}`,
 		},
 	}
 
@@ -328,18 +327,14 @@ func TestProcessTree_Task_MarshalJSON(t *testing.T) {
 
 func TestProcessTree_Task_RoundTripAndClone(t *testing.T) {
 	want := ProcessTree{
-		PID:        7,
-		Process:    "redis-server",
-		GitHubStep: "<unknown>",
-		CICD: testProcessCICD(3,
-			CICDTaskMatchContainerID, CICDMatchContainerByID),
+		PID:          7,
+		Process:      "redis-server",
+		GitHubStep:   "<unknown>",
+		CICD:         testProcessCICD(3, CICDTaskMatchContainerID),
 		CreationTime: time.Date(2026, 11, 27, 10, 2, 14, 312845120, time.UTC),
 		ExecTime:     time.Date(2026, 11, 27, 10, 2, 14, 313095120, time.UTC),
-		Container: &ProcessContainer{
-			Name:  "cache",
-			Image: ProcessContainerImage{Name: "redis:7"},
-		},
-		Ancestry: []string{"containerd-shim", "redis-server"},
+		Container:    &ProcessContainer{ID: "4f2a9c1d7e3b"},
+		Ancestry:     []string{"containerd-shim", "redis-server"},
 	}
 	b, err := json.Marshal(want)
 	assert.NoError(t, err)
@@ -359,14 +354,14 @@ func TestProcessTree_Task_RoundTripAndClone(t *testing.T) {
 	// The clone owns its task reference and its container.
 	clone := want.Clone()
 	*clone.CICD.Pipeline.TaskIndex = 9
-	clone.Container.Name = "changed"
+	clone.Container.ID = "changed"
 	assert.Equal(t, uint32(3), *want.CICD.Pipeline.TaskIndex)
-	assert.Equal(t, "cache", want.Container.Name)
+	assert.Equal(t, "4f2a9c1d7e3b", want.Container.ID)
 
-	assert.False(t, ProcessTree{CICD: testProcessCICD(0, "", "")}.IsZero())
+	assert.False(t, ProcessTree{CICD: testProcessCICD(0, "")}.IsZero())
 	assert.False(t, ProcessTree{CreationTime: want.CreationTime}.IsZero())
 	assert.False(t, ProcessTree{ExecTime: want.ExecTime}.IsZero())
-	assert.False(t, ProcessTree{Container: &ProcessContainer{Name: "c"}}.IsZero())
+	assert.False(t, ProcessTree{Container: &ProcessContainer{ID: "c"}}.IsZero())
 
 	var none *ProcessCICD
 	assert.True(t, none.IsZero())
@@ -396,4 +391,51 @@ func TestProcess_ExecTime(t *testing.T) {
 	assert.NoError(t, err)
 	assert.True(t, old.ExecTime.IsZero())
 	assert.False(t, Process{ExecTime: start}.IsZero())
+}
+
+func TestProfile_Containers(t *testing.T) {
+	index := uint32(5)
+	full := "4f2a9c1d7e3b8a6f5d4c3b2a190817263544536271809a8b7c6d5e4f3a2b1c0d"
+	want := Profile{Containers: []ProfileContainer{
+		{
+			ID:    full,
+			Name:  "cache",
+			Image: ProfileContainerImage{Name: "redis:7"},
+			CICD: &ProfileContainerCICD{Pipeline: ProfileContainerCICDPipeline{
+				TaskIndex: &index,
+				TaskMatch: CICDContainerTaskMatchTime,
+			}},
+		},
+		{ID: "9b1e5a0c2d48", CICD: &ProfileContainerCICD{}},
+	}}
+	assert.False(t, want.IsZero())
+
+	b, err := json.Marshal(want)
+	assert.NoError(t, err)
+	assert.Equal(t, `{"containers":[{"id":"`+full+`","name":"cache",`+
+		`"image":{"name":"redis:7"},"cicd":{"pipeline":{"task_index":5,`+
+		`"task_match":"time"}}},{"id":"9b1e5a0c2d48"}]}`, string(b))
+
+	var got Profile
+	assert.NoError(t, json.Unmarshal(b, &got))
+	assert.Equal(t, 2, len(got.Containers))
+	assert.Equal(t, full, got.Containers[0].ID)
+	assert.Equal(t, uint32(5), *got.Containers[0].CICD.Pipeline.TaskIndex)
+	assert.Zero(t, got.Containers[1].CICD)
+
+	// A process tree finds its container by the first 12 characters.
+	tree := ProcessTree{Container: &ProcessContainer{ID: full[:12]}}
+	assert.True(t, strings.HasPrefix(got.Containers[0].ID, tree.Container.ID))
+
+	// The clone owns its containers and their task references.
+	clone := want.Clone()
+	*clone.Containers[0].CICD.Pipeline.TaskIndex = 9
+	clone.Containers[1].ID = "changed"
+	assert.Equal(t, uint32(5), *want.Containers[0].CICD.Pipeline.TaskIndex)
+	assert.Equal(t, "9b1e5a0c2d48", want.Containers[1].ID)
+
+	// A profile without containers has no key.
+	b, err = json.Marshal(Profile{ProfileDetections: []ProfileDetection{{ClassID: "x"}}})
+	assert.NoError(t, err)
+	assert.False(t, strings.Contains(string(b), "containers"))
 }
