@@ -116,7 +116,7 @@ type CICDTask struct {
 	Name        string      `json:"name,omitempty" otel:"cicd.pipeline.task.name" desc:"Task name as written in the pipeline file, expressions not evaluated."`
 	DisplayName string      `json:"display_name,omitempty" otel:"cicd.pipeline.task.name" desc:"Task name as the provider displays it for this run, when it differs from name; preferred over name."`
 	Uses        string      `json:"uses,omitempty" otel:"jibril.cicd.pipeline.task.uses" desc:"Action the task runs, its uses value verbatim; absent for a task that runs a script."`
-	Code        CICDCode    `json:"code,omitzero" otel:"-" desc:"Where the task is defined: the pipeline file and the line."`
+	Code        CICDCode    `json:"code,omitzero" otel:"-" desc:"Where the task is defined: the line, and the file when it is not the job's code.file.path."`
 	Run         CICDTaskRun `json:"run,omitzero" otel:"-" desc:"This execution of the task."`
 }
 
@@ -156,8 +156,9 @@ func (t CICDTask) MarshalJSON() ([]byte, error) {
 // CICDPipelineRun is one execution of the pipeline: a workflow run.
 
 type CICDPipelineRun struct {
-	ID  string  `json:"id,omitempty" otel:"cicd.pipeline.run.id" desc:"Identifier of the pipeline run."`
-	URL CICDURL `json:"url,omitzero" otel:"-" desc:"URL of the pipeline run in the provider's UI, exported as cicd.pipeline.run.url.full."`
+	ID       string  `json:"id,omitempty" otel:"cicd.pipeline.run.id" desc:"Identifier of the pipeline run."`
+	Revision string  `json:"revision,omitempty" otel:"jibril.cicd.pipeline.run.revision" desc:"Commit the pipeline run executes: on a pull request, the merge of its branch into the one it targets."`
+	URL      CICDURL `json:"url,omitzero" otel:"-" desc:"URL of the pipeline run in the provider's UI, exported as cicd.pipeline.run.url.full."`
 }
 
 func (r CICDPipelineRun) IsZero() bool {
@@ -167,22 +168,39 @@ func (r CICDPipelineRun) IsZero() bool {
 // CICDJob is the job the tasks belong to. OpenTelemetry has no such level.
 
 type CICDJob struct {
-	Name string `json:"name,omitempty" otel:"jibril.cicd.pipeline.job.name" desc:"Job key in the pipeline file."`
-	ID   string `json:"id,omitempty" otel:"jibril.cicd.pipeline.job.id" desc:"Identifier of the job run, as in the provider's job URL and API."`
+	Name     string               `json:"name,omitempty" otel:"jibril.cicd.pipeline.job.name" desc:"Job key in the pipeline file."`
+	ID       string               `json:"id,omitempty" otel:"jibril.cicd.pipeline.job.id" desc:"Identifier of the job run, as in the provider's job URL and API."`
+	Workflow CICDPipelineWorkflow `json:"workflow,omitzero" otel:"-" desc:"Workflow the job's tasks are defined in, when the job calls another one than the pipeline's. A task with no code.file.path of its own is in this file, else in the pipeline's workflow."`
 }
 
 func (j CICDJob) IsZero() bool {
 	return j == CICDJob{}
 }
 
+// CICDPipelineWorkflow is a workflow file: the one the pipeline was started
+// from, on the pipeline, or the one a job calls, on the job. OpenTelemetry
+// has no attribute for a pipeline's definition.
+
+type CICDPipelineWorkflow struct {
+	Name       string   `json:"name,omitempty" otel:"jibril.cicd.pipeline.workflow.name" desc:"Name of the workflow."`
+	Repository string   `json:"repository,omitempty" otel:"jibril.cicd.pipeline.workflow.repository" desc:"Repository of the workflow file, owner/name, when it is not the repository of vcs."`
+	Revision   string   `json:"revision,omitempty" otel:"jibril.cicd.pipeline.workflow.revision" desc:"Commit the workflow file was read at."`
+	Code       CICDCode `json:"code,omitzero" otel:"-" desc:"File that defines the workflow, in its repository."`
+}
+
+func (w CICDPipelineWorkflow) IsZero() bool {
+	return w == CICDPipelineWorkflow{}
+}
+
 // CICDPipeline is the pipeline: a workflow on GitHub Actions.
 
 type CICDPipeline struct {
-	Name  string          `json:"name,omitempty" otel:"cicd.pipeline.name" desc:"Pipeline name."`
-	Run   CICDPipelineRun `json:"run,omitzero" otel:"-" desc:"This execution of the pipeline."`
-	Job   CICDJob         `json:"job,omitzero" otel:"-" desc:"Job the tasks belong to."`
-	Task  *CICDTask       `json:"task,omitempty" otel:"-" desc:"Task of the process behind an event."`
-	Tasks []CICDTask      `json:"tasks,omitempty" otel:"-" desc:"Every task of the job, in a profile; a task's index is its position."`
+	Name     string               `json:"name,omitempty" otel:"cicd.pipeline.name" desc:"Pipeline name."`
+	Workflow CICDPipelineWorkflow `json:"workflow,omitzero" otel:"-" desc:"Workflow the pipeline was started from."`
+	Run      CICDPipelineRun      `json:"run,omitzero" otel:"-" desc:"This execution of the pipeline."`
+	Job      CICDJob              `json:"job,omitzero" otel:"-" desc:"Job the tasks belong to."`
+	Task     *CICDTask            `json:"task,omitempty" otel:"-" desc:"Task of the process behind an event."`
+	Tasks    []CICDTask           `json:"tasks,omitempty" otel:"-" desc:"Every task of the job, in a profile; a task's index is its position."`
 }
 
 func (p CICDPipeline) Clone() CICDPipeline {
@@ -202,6 +220,7 @@ func (p CICDPipeline) Clone() CICDPipeline {
 
 func (p CICDPipeline) IsZero() bool {
 	return p.Name == "" &&
+		p.Workflow.IsZero() &&
 		p.Run.IsZero() &&
 		p.Job.IsZero() &&
 		(p.Task == nil || p.Task.IsZero()) &&
@@ -222,6 +241,13 @@ func (p CICDPipeline) MarshalJSON() ([]byte, error) {
 	type plain CICDPipeline
 	created := plain(p)
 	created.Name = EscapeUntrusted(created.Name)
+	for _, w := range []*CICDPipelineWorkflow{&created.Workflow, &created.Job.Workflow} {
+		w.Name = EscapeUntrusted(w.Name)
+		w.Repository = EscapeUntrusted(w.Repository)
+		w.Revision = EscapeUntrusted(w.Revision)
+		w.Code.File.Path = EscapeUntrusted(w.Code.File.Path)
+	}
+	created.Run.Revision = EscapeUntrusted(created.Run.Revision)
 	created.Job.Name = EscapeUntrusted(created.Job.Name)
 	// An empty task is omitted, as a nil one.
 	if created.Task != nil && created.Task.IsZero() {
@@ -247,10 +273,78 @@ func (w CICDWorker) MarshalJSON() ([]byte, error) {
 	return json.Marshal(created)
 }
 
+// CICDVCS is the repository the pipeline runs for and the reference it runs
+// on, shaped after the OpenTelemetry vcs namespace. A pull request has a
+// change and a base reference; its head is the branch of the pull request.
+
+type CICDVCSProvider struct {
+	Name string `json:"name,omitempty" otel:"vcs.provider.name" desc:"Version control provider (github)."`
+}
+
+type CICDVCSOwner struct {
+	Name string `json:"name,omitempty" otel:"vcs.owner.name" desc:"Owner of the repository: the organization or the user."`
+}
+
+type CICDVCSRepository struct {
+	Name string  `json:"name,omitempty" otel:"vcs.repository.name" desc:"Repository name, without its owner."`
+	URL  CICDURL `json:"url,omitzero" otel:"-" desc:"URL of the repository, exported as vcs.repository.url.full."`
+}
+
+type CICDVCSRefHead struct {
+	Name     string `json:"name,omitempty" otel:"vcs.ref.head.name" desc:"Branch or tag the pipeline runs on; for a pull request, its branch."`
+	Type     string `json:"type,omitempty" otel:"vcs.ref.head.type" desc:"Type of the reference: branch or tag."`
+	Revision string `json:"revision,omitempty" otel:"vcs.ref.head.revision" desc:"Commit of the reference; for a pull request, the last commit of its branch."`
+}
+
+type CICDVCSRefBase struct {
+	Name     string `json:"name,omitempty" otel:"vcs.ref.base.name" desc:"Branch a pull request is to be merged into; absent otherwise."`
+	Revision string `json:"revision,omitempty" otel:"vcs.ref.base.revision" desc:"Commit of that branch the pull request is compared with."`
+}
+
+type CICDVCSRef struct {
+	Head CICDVCSRefHead `json:"head,omitzero" otel:"-" desc:"Reference the pipeline runs on."`
+	Base CICDVCSRefBase `json:"base,omitzero" otel:"-" desc:"Reference a pull request targets."`
+}
+
+type CICDVCSChange struct {
+	ID string `json:"id,omitempty" otel:"vcs.change.id" desc:"Number of the pull request the pipeline runs for; absent when it runs for none."`
+}
+
+type CICDVCS struct {
+	Provider   CICDVCSProvider   `json:"provider,omitzero" otel:"-" desc:"Version control provider."`
+	Owner      CICDVCSOwner      `json:"owner,omitzero" otel:"-" desc:"Owner of the repository."`
+	Repository CICDVCSRepository `json:"repository,omitzero" otel:"-" desc:"Repository the pipeline runs for."`
+	Ref        CICDVCSRef        `json:"ref,omitzero" otel:"-" desc:"Reference the pipeline runs on, and the one a pull request targets."`
+	Change     CICDVCSChange     `json:"change,omitzero" otel:"-" desc:"Pull request the pipeline runs for."`
+}
+
+func (v CICDVCS) IsZero() bool {
+	return v == CICDVCS{}
+}
+
+// A branch is named by whoever pushes it, a pull request author included.
+
+func (v CICDVCS) MarshalJSON() ([]byte, error) {
+	type plain CICDVCS
+	p := plain(v)
+	p.Provider.Name = EscapeUntrusted(p.Provider.Name)
+	p.Owner.Name = EscapeUntrusted(p.Owner.Name)
+	p.Repository.Name = EscapeUntrusted(p.Repository.Name)
+	p.Repository.URL.Full = EscapeUntrusted(p.Repository.URL.Full)
+	p.Ref.Head.Name = EscapeUntrusted(p.Ref.Head.Name)
+	p.Ref.Head.Type = EscapeUntrusted(p.Ref.Head.Type)
+	p.Ref.Head.Revision = EscapeUntrusted(p.Ref.Head.Revision)
+	p.Ref.Base.Name = EscapeUntrusted(p.Ref.Base.Name)
+	p.Ref.Base.Revision = EscapeUntrusted(p.Ref.Base.Revision)
+	p.Change.ID = EscapeUntrusted(p.Change.ID)
+	return json.Marshal(p)
+}
+
 // CICD is the scenario itself.
 
 type CICD struct {
 	Provider string       `json:"provider,omitempty" otel:"jibril.cicd.provider" desc:"CI/CD system the pipeline runs on (github)."`
+	VCS      CICDVCS      `json:"vcs,omitzero" otel:"-" desc:"Repository and reference the pipeline runs for, in a profile."`
 	Pipeline CICDPipeline `json:"pipeline,omitzero" otel:"-" desc:"Pipeline, its run, its job and its tasks."`
 	Worker   CICDWorker   `json:"worker,omitzero" otel:"-" desc:"Worker running the job."`
 }
@@ -266,6 +360,7 @@ func (c CICD) Clone() ScenarioType {
 
 func (c CICD) IsZero() bool {
 	return c.Provider == "" &&
+		c.VCS.IsZero() &&
 		c.Pipeline.IsZero() &&
 		c.Worker.IsZero()
 }
