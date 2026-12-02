@@ -107,3 +107,22 @@ func TestProfileContainer_MarshalJSON_EscapesUntrusted(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, `{"pid":7,"container":{"id":"4f2a\\n"}}`, string(b))
 }
+
+// The ids and the URLs are built from the environment the agent starts in,
+// which the pipeline file sets: they are escaped like the names.
+func TestCICD_MarshalJSON_EscapesIDsAndURLs(t *testing.T) {
+	c := CICD{Pipeline: CICDPipeline{
+		Run: CICDPipelineRun{ID: "4\n", URL: CICDURL{Full: "https://x/\x1b[0m"}},
+		Job: CICDJob{ID: "7\n"},
+	}}
+	c.Pipeline.AddTask(CICDTask{
+		ID:  "__run",
+		Run: CICDTaskRun{URL: CICDURL{Full: "https://x/job\n#step:1:1"}},
+	})
+	b, err := json.Marshal(c)
+	assert.NoError(t, err)
+	assert.Equal(t, `{"pipeline":{"run":{"id":"4\\n",`+
+		`"url":{"full":"https://x/\\x1b[0m"}},"job":{"id":"7\\n"},`+
+		`"tasks":[{"index":0,"id":"__run",`+
+		`"run":{"url":{"full":"https://x/job\\n#step:1:1"}}}]}}`, string(b))
+}

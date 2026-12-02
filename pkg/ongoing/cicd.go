@@ -150,6 +150,7 @@ func (t CICDTask) MarshalJSON() ([]byte, error) {
 	p.Uses = EscapeUntrusted(p.Uses)
 	p.Code.File.Path = EscapeUntrusted(p.Code.File.Path)
 	p.Run.ID = EscapeUntrusted(p.Run.ID)
+	p.Run.URL.Full = EscapeUntrusted(p.Run.URL.Full)
 	return json.Marshal(p)
 }
 
@@ -248,9 +249,12 @@ func (p CICDPipeline) MarshalJSON() ([]byte, error) {
 		w.Revision = EscapeUntrusted(w.Revision)
 		w.Code.File.Path = EscapeUntrusted(w.Code.File.Path)
 	}
+	created.Run.ID = EscapeUntrusted(created.Run.ID)
+	created.Run.URL.Full = EscapeUntrusted(created.Run.URL.Full)
 	created.Run.Revision = EscapeUntrusted(created.Run.Revision)
 	created.Run.Event = EscapeUntrusted(created.Run.Event)
 	created.Job.Name = EscapeUntrusted(created.Job.Name)
+	created.Job.ID = EscapeUntrusted(created.Job.ID)
 	// An empty task is omitted, as a nil one.
 	if created.Task != nil && created.Task.IsZero() {
 		created.Task = nil
