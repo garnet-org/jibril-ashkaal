@@ -158,6 +158,7 @@ func (t CICDTask) MarshalJSON() ([]byte, error) {
 type CICDPipelineRun struct {
 	ID       string  `json:"id,omitempty" otel:"cicd.pipeline.run.id" desc:"Identifier of the pipeline run."`
 	Revision string  `json:"revision,omitempty" otel:"jibril.cicd.pipeline.run.revision" desc:"Commit the pipeline run executes: on a pull request, the merge of its branch into the one it targets."`
+	Event    string  `json:"event,omitempty" otel:"jibril.cicd.pipeline.run.event" desc:"Event that triggered the pipeline run, as the provider names it: push, pull_request, schedule, workflow_dispatch and others."`
 	URL      CICDURL `json:"url,omitzero" otel:"-" desc:"URL of the pipeline run in the provider's UI, exported as cicd.pipeline.run.url.full."`
 }
 
@@ -248,6 +249,7 @@ func (p CICDPipeline) MarshalJSON() ([]byte, error) {
 		w.Code.File.Path = EscapeUntrusted(w.Code.File.Path)
 	}
 	created.Run.Revision = EscapeUntrusted(created.Run.Revision)
+	created.Run.Event = EscapeUntrusted(created.Run.Event)
 	created.Job.Name = EscapeUntrusted(created.Job.Name)
 	// An empty task is omitted, as a nil one.
 	if created.Task != nil && created.Task.IsZero() {
