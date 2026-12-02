@@ -60,6 +60,9 @@ func TestCICD_OTelTags(t *testing.T) {
 		ProcessCICD{}, ProcessCICDPipeline{}, ProfileContainer{},
 		ProfileContainerImage{}, ProfileContainerCICD{},
 		ProfileContainerCICDPipeline{},
+		CICDPipelineWorkflow{}, CICDVCS{}, CICDVCSProvider{}, CICDVCSOwner{},
+		CICDVCSRepository{}, CICDVCSRef{}, CICDVCSRefHead{}, CICDVCSRefBase{},
+		CICDVCSChange{},
 	}
 	// A preferred and a fallback source of one attribute, and the container
 	// ID a process tree refers to its container by.
@@ -85,6 +88,7 @@ func TestCICD_OTelTags(t *testing.T) {
 				strings.HasPrefix(tag, "code.") ||
 				strings.HasPrefix(tag, "url.") ||
 				strings.HasPrefix(tag, "container.") ||
+				strings.HasPrefix(tag, "vcs.") ||
 				strings.HasPrefix(tag, "jibril.")
 			assert.True(t, known, "%s: unexpected otel namespace %q", where, tag)
 			assert.Equal(t, "", seen[tag], "%s shares %q", where, tag)
@@ -447,4 +451,117 @@ func TestProfile_Containers(t *testing.T) {
 	b, err = json.Marshal(Profile{ProfileDetections: []ProfileDetection{{ClassID: "x"}}})
 	assert.NoError(t, err)
 	assert.False(t, strings.Contains(string(b), "containers"))
+}
+
+func TestCICD_JobCode(t *testing.T) {
+	file := ".github/workflows/ci.yaml"
+	c := CICD{Provider: CICDProviderGitHub}
+	c.Pipeline.Workflow = CICDPipelineWorkflow{
+		Name:     "CI",
+		Revision: "35d6e0bf",
+		Code:     CICDCode{File: CICDCodeFile{Path: file}},
+	}
+	c.Pipeline.Run.Revision = "77aa01c2"
+	// A job that calls another workflow names it: the file of its tasks.
+	c.Pipeline.Job = CICDJob{
+		Name: "test",
+		Workflow: CICDPipelineWorkflow{
+			Repository: "acme/shared",
+			Revision:   "9d59409a",
+			Code:       CICDCode{File: CICDCodeFile{Path: "reusable.yaml"}},
+		},
+	}
+	// A task in that file carries its line only, another one its file.
+	c.Pipeline.AddTask(CICDTask{
+		ID:   "__run",
+		Code: CICDCode{Line: CICDCodeLine{Number: 33}},
+	})
+	c.Pipeline.AddTask(CICDTask{
+		ID: "__run_2",
+		Code: CICDCode{
+			File: CICDCodeFile{Path: "other.yaml"},
+			Line: CICDCodeLine{Number: 4},
+		},
+	})
+	b, err := json.Marshal(c)
+	assert.NoError(t, err)
+	assert.Equal(t, `{"provider":"github","pipeline":{`+
+		`"workflow":{"name":"CI","revision":"35d6e0bf",`+
+		`"code":{"file":{"path":"`+file+`"}}},"run":{"revision":"77aa01c2"},`+
+		`"job":{"name":"test","workflow":{"repository":"acme/shared",`+
+		`"revision":"9d59409a","code":{"file":{"path":"reusable.yaml"}}}},`+
+		`"tasks":[{"index":0,"id":"__run","code":{"line":{"number":33}}},`+
+		`{"index":1,"id":"__run_2","code":{"file":{"path":"other.yaml"},`+
+		`"line":{"number":4}}}]}}`, string(b))
+
+	var got CICD
+	assert.NoError(t, json.Unmarshal(b, &got))
+	assert.Equal(t, file, got.Pipeline.Workflow.Code.File.Path)
+	assert.Equal(t, "reusable.yaml", got.Pipeline.Job.Workflow.Code.File.Path)
+	assert.Equal(t, "9d59409a", got.Pipeline.Job.Workflow.Revision)
+	assert.Equal(t, "77aa01c2", got.Pipeline.Run.Revision)
+	assert.Equal(t, "", got.Pipeline.Tasks[0].Code.File.Path)
+
+	// The names and the paths come from the pipeline file: they are escaped.
+	c.Pipeline.Workflow = CICDPipelineWorkflow{
+		Name: "CI\nevil",
+		Code: CICDCode{File: CICDCodeFile{Path: "a\nb.yaml"}},
+	}
+	c.Pipeline.Job = CICDJob{}
+	c.Pipeline.Run = CICDPipelineRun{}
+	c.Pipeline.Tasks = nil
+	b, err = json.Marshal(c)
+	assert.NoError(t, err)
+	assert.Equal(t, `{"provider":"github","pipeline":{"workflow":{`+
+		`"name":"CI\\nevil","code":{"file":{"path":"a\\nb.yaml"}}}}}`, string(b))
+	assert.False(t, CICD{Pipeline: CICDPipeline{
+		Workflow: CICDPipelineWorkflow{Name: "CI"},
+	}}.IsZero())
+}
+
+func TestCICD_VCS(t *testing.T) {
+	c := CICD{
+		Provider: CICDProviderGitHub,
+		VCS: CICDVCS{
+			Provider: CICDVCSProvider{Name: "github"},
+			Owner:    CICDVCSOwner{Name: "acme"},
+			Repository: CICDVCSRepository{
+				Name: "demo",
+				URL:  CICDURL{Full: "https://github.com/acme/demo"},
+			},
+			Ref: CICDVCSRef{Head: CICDVCSRefHead{
+				Name: "main", Type: "branch", Revision: "35d6e0bf",
+			}},
+		},
+	}
+	b, err := json.Marshal(c)
+	assert.NoError(t, err)
+	assert.Equal(t, `{"provider":"github","vcs":{"provider":{"name":"github"},`+
+		`"owner":{"name":"acme"},"repository":{"name":"demo",`+
+		`"url":{"full":"https://github.com/acme/demo"}},`+
+		`"ref":{"head":{"name":"main","type":"branch","revision":"35d6e0bf"}}}}`,
+		string(b))
+
+	// A pull request: its branch, the branch it targets, and its number. The
+	// branch is named by its author.
+	c.VCS.Ref.Head.Name = "fix\x1b[0m"
+	c.VCS.Ref.Base = CICDVCSRefBase{Name: "main", Revision: "1f2e3d4c"}
+	c.VCS.Change.ID = "1075"
+	b, err = json.Marshal(c.VCS)
+	assert.NoError(t, err)
+	assert.Equal(t, `{"provider":{"name":"github"},"owner":{"name":"acme"},`+
+		`"repository":{"name":"demo","url":{"full":"https://github.com/acme/demo"}},`+
+		`"ref":{"head":{"name":"fix\\x1b[0m","type":"branch","revision":"35d6e0bf"},`+
+		`"base":{"name":"main","revision":"1f2e3d4c"}},"change":{"id":"1075"}}`,
+		string(b))
+
+	var got CICDVCS
+	assert.NoError(t, json.Unmarshal(b, &got))
+	assert.Equal(t, "1075", got.Change.ID)
+	assert.Equal(t, "main", got.Ref.Base.Name)
+
+	assert.False(t, CICD{VCS: CICDVCS{Change: CICDVCSChange{ID: "1"}}}.IsZero())
+	b, err = json.Marshal(CICD{Provider: CICDProviderGitHub})
+	assert.NoError(t, err)
+	assert.Equal(t, `{"provider":"github"}`, string(b))
 }
