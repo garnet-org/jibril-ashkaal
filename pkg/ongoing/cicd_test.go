@@ -462,6 +462,7 @@ func TestCICD_JobCode(t *testing.T) {
 		Code:     CICDCode{File: CICDCodeFile{Path: file}},
 	}
 	c.Pipeline.Run.Revision = "77aa01c2"
+	c.Pipeline.Run.Event = "pull_request"
 	// A job that calls another workflow names it: the file of its tasks.
 	c.Pipeline.Job = CICDJob{
 		Name: "test",
@@ -487,7 +488,7 @@ func TestCICD_JobCode(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, `{"provider":"github","pipeline":{`+
 		`"workflow":{"name":"CI","revision":"35d6e0bf",`+
-		`"code":{"file":{"path":"`+file+`"}}},"run":{"revision":"77aa01c2"},`+
+		`"code":{"file":{"path":"`+file+`"}}},"run":{"revision":"77aa01c2","event":"pull_request"},`+
 		`"job":{"name":"test","workflow":{"repository":"acme/shared",`+
 		`"revision":"9d59409a","code":{"file":{"path":"reusable.yaml"}}}},`+
 		`"tasks":[{"index":0,"id":"__run","code":{"line":{"number":33}}},`+
