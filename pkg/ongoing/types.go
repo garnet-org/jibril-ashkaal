@@ -2633,6 +2633,10 @@ type ProcessContainer struct {
 }
 
 func (pc ProcessContainer) MarshalJSON() ([]byte, error) {
+	if pc.IsZero() {
+		return []byte("null"), nil
+	}
+
 	type plain ProcessContainer
 	p := plain(pc)
 	p.ID = EscapeUntrusted(p.ID)
@@ -2702,6 +2706,10 @@ type ProfileContainer struct {
 // The name and the image are chosen by whoever starts the container.
 
 func (pc ProfileContainer) MarshalJSON() ([]byte, error) {
+	if pc.IsZero() {
+		return []byte("null"), nil
+	}
+
 	type plain ProfileContainer
 	p := plain(pc)
 	p.ID = EscapeUntrusted(p.ID)
