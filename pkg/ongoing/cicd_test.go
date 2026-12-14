@@ -257,6 +257,116 @@ func TestCICD_MarshalJSONMap(t *testing.T) {
 	assert.Equal[any](t, "github", cicd["provider"])
 }
 
+// Fills every field of a value, strings with a character that is escaped.
+func fillCICD(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString("a\nb")
+	case reflect.Uint32:
+		v.SetUint(7)
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillCICD(v.Elem())
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 2, 2))
+		for i := range v.Len() {
+			fillCICD(v.Index(i))
+		}
+	case reflect.Struct:
+		if v.Type() == reflect.TypeFor[time.Time]() {
+			v.Set(reflect.ValueOf(time.Date(2026, 11, 27, 10, 2, 14, 5, time.UTC)))
+			return
+		}
+		for i := range v.NumField() {
+			fillCICD(v.Field(i))
+		}
+	}
+}
+
+// The map is the JSON key for key: a field added to a type and forgotten in
+// its map, or not escaped there, fails here.
+func TestCICD_MarshalJSONMap_MatchesJSON(t *testing.T) {
+	var full CICD
+	fillCICD(reflect.ValueOf(&full).Elem())
+
+	tests := []struct {
+		name string
+		cicd CICD
+	}{
+		{name: "every field set", cicd: full},
+		{name: "sample", cicd: testCICD()},
+		{name: "provider only", cicd: CICD{Provider: CICDProviderGitHub}},
+		{
+			name: "empty task omitted, empty list entry kept",
+			cicd: CICD{Pipeline: CICDPipeline{
+				Name:  "CI",
+				Task:  &CICDTask{},
+				Tasks: []CICDTask{{}},
+			}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := tt.cicd.MarshalJSONMap()
+			assert.NoError(t, err)
+			fromMap, err := json.Marshal(m)
+			assert.NoError(t, err)
+			fromStruct, err := json.Marshal(tt.cicd)
+			assert.NoError(t, err)
+
+			var got, want any
+			assert.NoError(t, json.Unmarshal(fromMap, &got))
+			assert.NoError(t, json.Unmarshal(fromStruct, &want))
+			assert.Equal(t, "", cmp.Diff(want, got))
+		})
+	}
+
+	m, err := CICD{}.MarshalJSONMap()
+	assert.NoError(t, err)
+	assert.Equal(t, 0, len(m))
+}
+
+// Values keep their Go type, as in the maps of the other scenarios.
+func TestCICD_MarshalJSONMap_Types(t *testing.T) {
+	started := time.Date(2026, 11, 27, 10, 2, 14, 0, time.UTC)
+	c := CICD{Provider: CICDProviderGitHub}
+	c.Pipeline.AddTask(CICDTask{ID: "__run"})
+	c.Pipeline.AddTask(CICDTask{
+		ID:   "__run\n2",
+		Code: CICDCode{Line: CICDCodeLine{Number: 36}},
+		Run: CICDTaskRun{
+			StepNumbers: CICDStepNumbers{Main: 5},
+			StartedAt:   started,
+		},
+	})
+
+	m, err := c.MarshalJSONMap()
+	assert.NoError(t, err)
+	pipeline, ok := m["pipeline"].(map[string]any)
+	assert.True(t, ok)
+	tasks, ok := pipeline["tasks"].([]any)
+	assert.True(t, ok)
+	assert.Equal(t, 2, len(tasks))
+	task, ok := tasks[1].(map[string]any)
+	assert.True(t, ok)
+
+	assert.Equal[any](t, uint32(1), task["index"])
+	assert.Equal[any](t, `__run\n2`, task["id"])
+	code, ok := task["code"].(map[string]any)
+	assert.True(t, ok)
+	assert.Equal[any](t, map[string]any{"number": uint32(36)}, code["line"])
+	run, ok := task["run"].(map[string]any)
+	assert.True(t, ok)
+	assert.Equal[any](t, map[string]any{"main": uint32(5)}, run["step_numbers"])
+	assert.Equal[any](t, started, run["started_at"])
+	_, ok = run["completed_at"]
+	assert.False(t, ok)
+
+	// The map does not share the task index with the scenario.
+	*c.Pipeline.Tasks[1].Index = 9
+	assert.Equal[any](t, uint32(1), task["index"])
+}
+
 func testProcessCICD(index uint32, match string) *ProcessCICD {
 	return &ProcessCICD{Pipeline: ProcessCICDPipeline{
 		TaskIndex: &index,
@@ -565,4 +675,38 @@ func TestCICD_VCS(t *testing.T) {
 	b, err = json.Marshal(CICD{Provider: CICDProviderGitHub})
 	assert.NoError(t, err)
 	assert.Equal(t, `{"provider":"github"}`, string(b))
+}
+
+// An empty value encodes as null, as the other types of the package do.
+func TestCICD_MarshalJSON_ZeroIsNull(t *testing.T) {
+	tests := []struct {
+		name  string
+		value any
+	}{
+		{name: "cicd", value: CICD{}},
+		{name: "vcs", value: CICDVCS{}},
+		{name: "pipeline", value: CICDPipeline{}},
+		{name: "pipeline with an empty task", value: CICDPipeline{Task: &CICDTask{}}},
+		{name: "task", value: CICDTask{}},
+		{name: "worker", value: CICDWorker{}},
+		{name: "process container", value: ProcessContainer{}},
+		{name: "profile container", value: ProfileContainer{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, err := json.Marshal(tt.value)
+			assert.NoError(t, err)
+			assert.Equal(t, "null", string(b))
+		})
+	}
+
+	// Inside an event or a profile an empty value has no key at all.
+	b, err := json.Marshal(CICD{Provider: CICDProviderGitHub})
+	assert.NoError(t, err)
+	assert.Equal(t, `{"provider":"github"}`, string(b))
+
+	// A null decodes back to the empty value.
+	var c CICD
+	assert.NoError(t, json.Unmarshal([]byte("null"), &c))
+	assert.True(t, c.IsZero())
 }

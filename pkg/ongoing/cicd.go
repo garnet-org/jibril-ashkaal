@@ -142,6 +142,10 @@ func (t CICDTask) IsZero() bool {
 // they are escaped when encoded, whoever filled the task.
 
 func (t CICDTask) MarshalJSON() ([]byte, error) {
+	if t.IsZero() {
+		return []byte("null"), nil
+	}
+
 	type plain CICDTask
 	p := plain(t)
 	p.ID = EscapeUntrusted(p.ID)
@@ -240,6 +244,10 @@ func (p *CICDPipeline) AddTask(task CICDTask) uint32 {
 }
 
 func (p CICDPipeline) MarshalJSON() ([]byte, error) {
+	if p.IsZero() {
+		return []byte("null"), nil
+	}
+
 	type plain CICDPipeline
 	created := plain(p)
 	created.Name = EscapeUntrusted(created.Name)
@@ -273,6 +281,10 @@ func (w CICDWorker) IsZero() bool {
 }
 
 func (w CICDWorker) MarshalJSON() ([]byte, error) {
+	if w.IsZero() {
+		return []byte("null"), nil
+	}
+
 	type plain CICDWorker
 	created := plain(w)
 	created.Name = EscapeUntrusted(created.Name)
@@ -331,6 +343,10 @@ func (v CICDVCS) IsZero() bool {
 // A branch is named by whoever pushes it, a pull request author included.
 
 func (v CICDVCS) MarshalJSON() ([]byte, error) {
+	if v.IsZero() {
+		return []byte("null"), nil
+	}
+
 	type plain CICDVCS
 	p := plain(v)
 	p.Provider.Name = EscapeUntrusted(p.Provider.Name)
@@ -371,17 +387,181 @@ func (c CICD) IsZero() bool {
 		c.Worker.IsZero()
 }
 
+func (c CICD) MarshalJSON() ([]byte, error) {
+	if c.IsZero() {
+		return []byte("null"), nil
+	}
+
+	type plain CICD
+	return json.Marshal(plain(c))
+}
+
 func (c CICD) MarshalJSONMap() (map[string]any, error) {
 	if c.IsZero() {
 		return nil, nil
 	}
-	encoded, err := json.Marshal(c)
-	if err != nil {
-		return nil, err
-	}
 	m := make(map[string]any)
-	if err := json.Unmarshal(encoded, &m); err != nil {
-		return nil, err
+	if c.Provider != "" {
+		m["provider"] = c.Provider
 	}
+	putMap(m, "vcs", c.VCS.jsonMap())
+	putMap(m, "pipeline", c.Pipeline.jsonMap())
+	worker := make(map[string]any)
+	putEscaped(worker, "name", c.Worker.Name)
+	putMap(m, "worker", worker)
 	return m, nil
+}
+
+// The maps below mirror the JSON of their type key for key.
+
+func putEscaped(m map[string]any, key, value string) {
+	if value != "" {
+		m[key] = EscapeUntrusted(value)
+	}
+}
+
+func putMap(m map[string]any, key string, value map[string]any) {
+	if len(value) > 0 {
+		m[key] = value
+	}
+}
+
+func (u CICDURL) jsonMap() map[string]any {
+	m := make(map[string]any)
+	putEscaped(m, "full", u.Full)
+	return m
+}
+
+func (c CICDCode) jsonMap() map[string]any {
+	m := make(map[string]any)
+	file := make(map[string]any)
+	putEscaped(file, "path", c.File.Path)
+	putMap(m, "file", file)
+	if c.Line.Number != 0 {
+		m["line"] = map[string]any{"number": c.Line.Number}
+	}
+	return m
+}
+
+func (n CICDStepNumbers) jsonMap() map[string]any {
+	m := make(map[string]any)
+	if n.Pre != 0 {
+		m["pre"] = n.Pre
+	}
+	if n.Main != 0 {
+		m["main"] = n.Main
+	}
+	if n.Post != 0 {
+		m["post"] = n.Post
+	}
+	return m
+}
+
+func (r CICDTaskRun) jsonMap() map[string]any {
+	m := make(map[string]any)
+	putEscaped(m, "id", r.ID)
+	if r.Result != "" {
+		m["result"] = r.Result
+	}
+	putMap(m, "url", r.URL.jsonMap())
+	putMap(m, "step_numbers", r.StepNumbers.jsonMap())
+	if !r.StartedAt.IsZero() {
+		m["started_at"] = r.StartedAt
+	}
+	if !r.CompletedAt.IsZero() {
+		m["completed_at"] = r.CompletedAt
+	}
+	return m
+}
+
+func (t CICDTask) jsonMap() map[string]any {
+	m := make(map[string]any)
+	if t.Index != nil {
+		m["index"] = *t.Index
+	}
+	putEscaped(m, "id", t.ID)
+	putEscaped(m, "name", t.Name)
+	putEscaped(m, "display_name", t.DisplayName)
+	putEscaped(m, "uses", t.Uses)
+	putMap(m, "code", t.Code.jsonMap())
+	putMap(m, "run", t.Run.jsonMap())
+	return m
+}
+
+func (w CICDPipelineWorkflow) jsonMap() map[string]any {
+	m := make(map[string]any)
+	putEscaped(m, "name", w.Name)
+	putEscaped(m, "repository", w.Repository)
+	putEscaped(m, "revision", w.Revision)
+	putMap(m, "code", w.Code.jsonMap())
+	return m
+}
+
+func (p CICDPipeline) jsonMap() map[string]any {
+	m := make(map[string]any)
+	putEscaped(m, "name", p.Name)
+	putMap(m, "workflow", p.Workflow.jsonMap())
+
+	run := make(map[string]any)
+	putEscaped(run, "id", p.Run.ID)
+	putEscaped(run, "revision", p.Run.Revision)
+	putEscaped(run, "event", p.Run.Event)
+	putMap(run, "url", p.Run.URL.jsonMap())
+	putMap(m, "run", run)
+
+	job := make(map[string]any)
+	putEscaped(job, "name", p.Job.Name)
+	putEscaped(job, "id", p.Job.ID)
+	putMap(job, "workflow", p.Job.Workflow.jsonMap())
+	putMap(m, "job", job)
+
+	if p.Task != nil {
+		putMap(m, "task", p.Task.jsonMap())
+	}
+	if len(p.Tasks) > 0 {
+		tasks := make([]any, len(p.Tasks))
+		for i, t := range p.Tasks {
+			// An empty task is null, as in the JSON.
+			if !t.IsZero() {
+				tasks[i] = t.jsonMap()
+			}
+		}
+		m["tasks"] = tasks
+	}
+	return m
+}
+
+func (v CICDVCS) jsonMap() map[string]any {
+	m := make(map[string]any)
+
+	provider := make(map[string]any)
+	putEscaped(provider, "name", v.Provider.Name)
+	putMap(m, "provider", provider)
+
+	owner := make(map[string]any)
+	putEscaped(owner, "name", v.Owner.Name)
+	putMap(m, "owner", owner)
+
+	repository := make(map[string]any)
+	putEscaped(repository, "name", v.Repository.Name)
+	putMap(repository, "url", v.Repository.URL.jsonMap())
+	putMap(m, "repository", repository)
+
+	head := make(map[string]any)
+	putEscaped(head, "name", v.Ref.Head.Name)
+	putEscaped(head, "type", v.Ref.Head.Type)
+	putEscaped(head, "revision", v.Ref.Head.Revision)
+	base := make(map[string]any)
+	putEscaped(base, "name", v.Ref.Base.Name)
+	putEscaped(base, "revision", v.Ref.Base.Revision)
+	ref := make(map[string]any)
+	putMap(ref, "head", head)
+	putMap(ref, "base", base)
+	putMap(m, "ref", ref)
+
+	change := make(map[string]any)
+	putEscaped(change, "id", v.Change.ID)
+	putMap(m, "change", change)
+
+	return m
 }
